@@ -41,16 +41,37 @@ func (q Question) Bytes() []byte {
 	return binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint16(b, q.Type), q.Class)
 }
 
+type Answer struct {
+	Name        string
+	Type, Class uint16
+	TTL         uint32
+	Data        []byte
+}
+
+func (a Answer) Bytes() []byte {
+	b := encodeName(a.Name)
+	b = binary.BigEndian.AppendUint16(b, a.Type)
+	b = binary.BigEndian.AppendUint16(b, a.Class)
+	b = binary.BigEndian.AppendUint32(b, a.TTL)
+	b = binary.BigEndian.AppendUint16(b, uint16(len(a.Data)))
+	return append(b, a.Data...)
+}
+
 type Message struct {
 	Header    Header
 	Questions []Question
+	Answers   []Answer
 }
 
 func (m Message) Bytes() []byte {
 	m.Header.QDCount = uint16(len(m.Questions))
+	m.Header.ANCount = uint16(len(m.Answers))
 	b := m.Header.Bytes()
 	for _, q := range m.Questions {
 		b = append(b, q.Bytes()...)
+	}
+	for _, a := range m.Answers {
+		b = append(b, a.Bytes()...)
 	}
 	return b
 }
@@ -59,6 +80,7 @@ func handlePacket(_ []byte) []byte {
 	return Message{
 		Header:    Header{ID: 1234, Flags: 1 << 15},
 		Questions: []Question{{Name: "codecrafters.io", Type: 1, Class: 1}},
+		Answers:   []Answer{{Name: "codecrafters.io", Type: 1, Class: 1, TTL: 60, Data: []byte{8, 8, 8, 8}}},
 	}.Bytes()
 }
 
