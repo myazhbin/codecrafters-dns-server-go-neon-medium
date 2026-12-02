@@ -42,6 +42,23 @@ func encodeName(name string) []byte {
 	return append(b, 0)
 }
 
+func decodeName(pkt []byte, off int) (string, int) {
+	var labels []string
+	for off < len(pkt) {
+		n := int(pkt[off])
+		off++
+		if n == 0 {
+			break
+		}
+		if off+n > len(pkt) {
+			break
+		}
+		labels = append(labels, string(pkt[off:off+n]))
+		off += n
+	}
+	return strings.Join(labels, "."), off
+}
+
 type Question struct {
 	Name        string
 	Type, Class uint16
@@ -50,6 +67,24 @@ type Question struct {
 func (q Question) Bytes() []byte {
 	b := encodeName(q.Name)
 	return binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint16(b, q.Type), q.Class)
+}
+
+func parseQuestions(pkt []byte, count uint16) ([]Question, int) {
+	off := 12
+	qs := make([]Question, 0, count)
+	for range count {
+		name, next := decodeName(pkt, off)
+		if next+4 > len(pkt) {
+			break
+		}
+		qs = append(qs, Question{
+			Name:  name,
+			Type:  binary.BigEndian.Uint16(pkt[next : next+2]),
+			Class: binary.BigEndian.Uint16(pkt[next+2 : next+4]),
+		})
+		off = next + 4
+	}
+	return qs, off
 }
 
 type Answer struct {
@@ -100,10 +135,15 @@ func handlePacket(req []byte) []byte {
 		return nil
 	}
 	h := parseHeader(req)
+	qs, _ := parseQuestions(req, h.QDCount)
+	ans := make([]Answer, len(qs))
+	for i, q := range qs {
+		ans[i] = Answer{Name: q.Name, Type: 1, Class: 1, TTL: 60, Data: []byte{8, 8, 8, 8}}
+	}
 	return Message{
 		Header:    Header{ID: h.ID, Flags: responseFlags(h.Flags)},
-		Questions: []Question{{Name: "codecrafters.io", Type: 1, Class: 1}},
-		Answers:   []Answer{{Name: "codecrafters.io", Type: 1, Class: 1, TTL: 60, Data: []byte{8, 8, 8, 8}}},
+		Questions: qs,
+		Answers:   ans,
 	}.Bytes()
 }
 

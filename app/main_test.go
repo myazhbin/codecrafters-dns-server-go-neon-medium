@@ -5,26 +5,41 @@ import (
 	"testing"
 )
 
-func TestEncodeName(t *testing.T) {
-	got := encodeName("codecrafters.io")
+func TestEncodeDecodeName(t *testing.T) {
+	enc := encodeName("codecrafters.io")
 	want := append([]byte("\x0ccodecrafters\x02io"), 0)
-	if !bytes.Equal(got, want) {
-		t.Fatalf("got %x, want %x", got, want)
+	if !bytes.Equal(enc, want) {
+		t.Fatalf("encode: got %x, want %x", enc, want)
+	}
+	got, next := decodeName(enc, 0)
+	if got != "codecrafters.io" || next != len(enc) {
+		t.Fatalf("decode: got (%q, %d), want (%q, %d)", got, next, "codecrafters.io", len(enc))
 	}
 }
 
-func TestParseAndRespondHeader(t *testing.T) {
-	// Standard query: ID=0x1234, OPCODE=0, RD=1 (0x0100)
-	req := Header{ID: 0x1234, Flags: 0x0100, QDCount: 1}.Bytes()
-	resp := parseHeader(handlePacket(req))
-	if resp.ID != 0x1234 || resp.Flags != 0x8100 || resp.QDCount != 1 || resp.ANCount != 1 {
-		t.Fatalf("unexpected resp header: %+v", resp)
-	}
+func TestParseAndRespondQuestion(t *testing.T) {
+	req := Message{
+		Header:    Header{ID: 0x1234, Flags: 0x0100},
+		Questions: []Question{{Name: "example.com", Type: 1, Class: 1}},
+	}.Bytes()
+	resp := handlePacket(req)
 
-	// Non-standard OPCODE=2, RD=0 -> QR=1, OPCODE=2, RCODE=4 (0x9004)
-	req2 := Header{ID: 0xabcd, Flags: 2 << 11, QDCount: 1}.Bytes()
-	resp2 := parseHeader(handlePacket(req2))
-	if resp2.ID != 0xabcd || resp2.Flags != 0x9004 {
-		t.Fatalf("unexpected resp2 header: %+v", resp2)
+	h := parseHeader(resp)
+	if h.ID != 0x1234 || h.Flags != 0x8100 || h.QDCount != 1 || h.ANCount != 1 {
+		t.Fatalf("unexpected header: %+v", h)
+	}
+	qs, off := parseQuestions(resp, h.QDCount)
+	if len(qs) != 1 || qs[0].Name != "example.com" || qs[0].Type != 1 || qs[0].Class != 1 {
+		t.Fatalf("unexpected questions: %+v", qs)
+	}
+	ansName, _ := decodeName(resp, off)
+	if ansName != "example.com" {
+		t.Fatalf("unexpected answer name: %q", ansName)
+	}
+}
+
+func TestResponseFlagsOpcode(t *testing.T) {
+	if got := responseFlags(2 << 11); got != 0x9004 {
+		t.Fatalf("got %04x, want 9004", got)
 	}
 }
