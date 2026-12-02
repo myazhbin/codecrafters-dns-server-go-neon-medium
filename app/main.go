@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/binary"
+	"flag"
 	"fmt"
 	"net"
 	"strings"
+	"time"
 )
 
 type Header struct {
@@ -121,6 +123,29 @@ func (a Answer) Bytes() []byte {
 	return append(b, a.Data...)
 }
 
+func parseAnswers(pkt []byte, off int, count uint16) []Answer {
+	ans := make([]Answer, 0, count)
+	for range count {
+		name, next := decodeName(pkt, off)
+		if next+10 > len(pkt) {
+			break
+		}
+		rdLen := int(binary.BigEndian.Uint16(pkt[next+8 : next+10]))
+		if next+10+rdLen > len(pkt) {
+			break
+		}
+		ans = append(ans, Answer{
+			Name:  name,
+			Type:  binary.BigEndian.Uint16(pkt[next : next+2]),
+			Class: binary.BigEndian.Uint16(pkt[next+2 : next+4]),
+			TTL:   binary.BigEndian.Uint32(pkt[next+4 : next+8]),
+			Data:  append([]byte(nil), pkt[next+10:next+10+rdLen]...),
+		})
+		off = next + 10 + rdLen
+	}
+	return ans
+}
+
 type Message struct {
 	Header    Header
 	Questions []Question
@@ -148,15 +173,40 @@ func responseFlags(reqFlags uint16) uint16 {
 	return flags
 }
 
-func handlePacket(req []byte) []byte {
+func forward(resolver string, h Header, q Question) []Answer {
+	conn, err := net.DialTimeout("udp", resolver, 2*time.Second)
+	if err != nil {
+		return nil
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	query := Message{Header: Header{ID: h.ID, Flags: h.Flags}, Questions: []Question{q}}.Bytes()
+	if _, err := conn.Write(query); err != nil {
+		return nil
+	}
+	buf := make([]byte, 512)
+	n, err := conn.Read(buf)
+	if err != nil || n < 12 {
+		return nil
+	}
+	rh := parseHeader(buf[:n])
+	_, off := parseQuestions(buf[:n], rh.QDCount)
+	return parseAnswers(buf[:n], off, rh.ANCount)
+}
+
+func handlePacket(req []byte, resolver string) []byte {
 	if len(req) < 12 {
 		return nil
 	}
 	h := parseHeader(req)
 	qs, _ := parseQuestions(req, h.QDCount)
-	ans := make([]Answer, len(qs))
-	for i, q := range qs {
-		ans[i] = Answer{Name: q.Name, Type: 1, Class: 1, TTL: 60, Data: []byte{8, 8, 8, 8}}
+	var ans []Answer
+	for _, q := range qs {
+		if resolver != "" {
+			ans = append(ans, forward(resolver, h, q)...)
+		} else {
+			ans = append(ans, Answer{Name: q.Name, Type: 1, Class: 1, TTL: 60, Data: []byte{8, 8, 8, 8}})
+		}
 	}
 	return Message{
 		Header:    Header{ID: h.ID, Flags: responseFlags(h.Flags)},
@@ -166,6 +216,9 @@ func handlePacket(req []byte) []byte {
 }
 
 func main() {
+	resolver := flag.String("resolver", "", "upstream DNS resolver address")
+	flag.Parse()
+
 	addr, err := net.ResolveUDPAddr("udp", "127.0.0.1:2053")
 	if err != nil {
 		panic(err)
@@ -183,7 +236,7 @@ func main() {
 			fmt.Println("read error:", err)
 			continue
 		}
-		if resp := handlePacket(buf[:n]); resp != nil {
+		if resp := handlePacket(buf[:n], *resolver); resp != nil {
 			if _, err := conn.WriteToUDP(resp, src); err != nil {
 				fmt.Println("write error:", err)
 			}
