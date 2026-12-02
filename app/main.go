@@ -11,6 +11,17 @@ type Header struct {
 	ID, Flags, QDCount, ANCount, NSCount, ARCount uint16
 }
 
+func parseHeader(b []byte) Header {
+	return Header{
+		ID:      binary.BigEndian.Uint16(b[0:2]),
+		Flags:   binary.BigEndian.Uint16(b[2:4]),
+		QDCount: binary.BigEndian.Uint16(b[4:6]),
+		ANCount: binary.BigEndian.Uint16(b[6:8]),
+		NSCount: binary.BigEndian.Uint16(b[8:10]),
+		ARCount: binary.BigEndian.Uint16(b[10:12]),
+	}
+}
+
 func (h Header) Bytes() []byte {
 	b := make([]byte, 12)
 	binary.BigEndian.PutUint16(b[0:2], h.ID)
@@ -76,9 +87,21 @@ func (m Message) Bytes() []byte {
 	return b
 }
 
-func handlePacket(_ []byte) []byte {
+func responseFlags(reqFlags uint16) uint16 {
+	flags := uint16(1<<15) | (reqFlags & 0x7900)
+	if reqFlags&0x7800 != 0 {
+		flags |= 4
+	}
+	return flags
+}
+
+func handlePacket(req []byte) []byte {
+	if len(req) < 12 {
+		return nil
+	}
+	h := parseHeader(req)
 	return Message{
-		Header:    Header{ID: 1234, Flags: 1 << 15},
+		Header:    Header{ID: h.ID, Flags: responseFlags(h.Flags)},
 		Questions: []Question{{Name: "codecrafters.io", Type: 1, Class: 1}},
 		Answers:   []Answer{{Name: "codecrafters.io", Type: 1, Class: 1, TTL: 60, Data: []byte{8, 8, 8, 8}}},
 	}.Bytes()
@@ -102,8 +125,10 @@ func main() {
 			fmt.Println("read error:", err)
 			continue
 		}
-		if _, err := conn.WriteToUDP(handlePacket(buf[:n]), src); err != nil {
-			fmt.Println("write error:", err)
+		if resp := handlePacket(buf[:n]); resp != nil {
+			if _, err := conn.WriteToUDP(resp, src); err != nil {
+				fmt.Println("write error:", err)
+			}
 		}
 	}
 }
