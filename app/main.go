@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net"
+	"strings"
 )
 
 type Header struct {
@@ -21,8 +22,44 @@ func (h Header) Bytes() []byte {
 	return b
 }
 
+func encodeName(name string) []byte {
+	var b []byte
+	for _, label := range strings.Split(name, ".") {
+		b = append(b, byte(len(label)))
+		b = append(b, label...)
+	}
+	return append(b, 0)
+}
+
+type Question struct {
+	Name        string
+	Type, Class uint16
+}
+
+func (q Question) Bytes() []byte {
+	b := encodeName(q.Name)
+	return binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint16(b, q.Type), q.Class)
+}
+
+type Message struct {
+	Header    Header
+	Questions []Question
+}
+
+func (m Message) Bytes() []byte {
+	m.Header.QDCount = uint16(len(m.Questions))
+	b := m.Header.Bytes()
+	for _, q := range m.Questions {
+		b = append(b, q.Bytes()...)
+	}
+	return b
+}
+
 func handlePacket(_ []byte) []byte {
-	return Header{ID: 1234, Flags: 1 << 15}.Bytes()
+	return Message{
+		Header:    Header{ID: 1234, Flags: 1 << 15},
+		Questions: []Question{{Name: "codecrafters.io", Type: 1, Class: 1}},
+	}.Bytes()
 }
 
 func main() {
