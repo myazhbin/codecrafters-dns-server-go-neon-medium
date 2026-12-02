@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"testing"
 )
 
@@ -41,5 +42,22 @@ func TestParseAndRespondQuestion(t *testing.T) {
 func TestResponseFlagsOpcode(t *testing.T) {
 	if got := responseFlags(2 << 11); got != 0x9004 {
 		t.Fatalf("got %04x, want 9004", got)
+	}
+}
+
+func TestParseCompressedPacket(t *testing.T) {
+	// Two questions: abc.longassdomainname.com and def.<ptr to offset 16>
+	req, err := hex.DecodeString("1e7c0100000200000000000003616263116c6f6e67617373646f6d61696e6e616d6503636f6d000001000103646566c01000010001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := handlePacket(req)
+	h := parseHeader(resp)
+	if h.ID != 0x1e7c || h.QDCount != 2 || h.ANCount != 2 {
+		t.Fatalf("unexpected header: %+v", h)
+	}
+	qs, _ := parseQuestions(resp, h.QDCount)
+	if len(qs) != 2 || qs[0].Name != "abc.longassdomainname.com" || qs[1].Name != "def.longassdomainname.com" {
+		t.Fatalf("unexpected questions: %+v", qs)
 	}
 }

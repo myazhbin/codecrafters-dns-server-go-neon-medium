@@ -44,19 +44,37 @@ func encodeName(name string) []byte {
 
 func decodeName(pkt []byte, off int) (string, int) {
 	var labels []string
-	for off < len(pkt) {
-		n := int(pkt[off])
+	next, jumped := 0, false
+	for steps := 0; off < len(pkt) && steps < len(pkt); steps++ {
+		b := pkt[off]
+		if b == 0 {
+			if !jumped {
+				next = off + 1
+			}
+			break
+		}
+		if b&0xc0 == 0xc0 {
+			if off+1 >= len(pkt) {
+				break
+			}
+			if !jumped {
+				next = off + 2
+				jumped = true
+			}
+			off = int(binary.BigEndian.Uint16(pkt[off:off+2]) & 0x3fff)
+			continue
+		}
 		off++
-		if n == 0 {
+		if off+int(b) > len(pkt) {
 			break
 		}
-		if off+n > len(pkt) {
-			break
-		}
-		labels = append(labels, string(pkt[off:off+n]))
-		off += n
+		labels = append(labels, string(pkt[off:off+int(b)]))
+		off += int(b)
 	}
-	return strings.Join(labels, "."), off
+	if !jumped && next == 0 {
+		next = off
+	}
+	return strings.Join(labels, "."), next
 }
 
 type Question struct {
